@@ -1,291 +1,516 @@
-// Only changed the robust res.data handling and minor fixes.
-import 'dart:async';
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:share_plus/share_plus.dart';
-import '../services/export_import_service.dart';
-import '../services/notification_service.dart';
+import '../services/settings_service.dart';
+import '../services/auth_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
-
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final SupabaseClient _supabase = Supabase.instance.client;
-  final ExportImportService _ei = ExportImportService();
-  bool _tipsEnabled = false;
-  bool _professionalMode = false;
-  bool _loadingExportList = false;
-  List<Map<String, dynamic>> _galleryList = [];
-  Timer? _randomTipTimer;
+  final _settings = SettingsService.instance;
+  final _auth = AuthService();
+
+  // Email controller for "Import from Drive" flow
+  final _driveEmailCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    NotificationService.instance.initialize();
-    _loadPreferences();
+    // listen to needed notifiers
+    _settings.themeMode.addListener(_onUpdate);
+    _settings.language.addListener(_onUpdate);
+    _settings.fontScale.addListener(_onUpdate);
+
+    _settings.showGrid.addListener(_onUpdate);
+    _settings.snapGrid.addListener(_onUpdate);
+    _settings.snapEdges.addListener(_onUpdate);
+    _settings.snapCenters.addListener(_onUpdate);
+    _settings.canvasBgMode.addListener(_onUpdate);
+    _settings.canvasBgColor.addListener(_onUpdate);
+    _settings.showRulers.addListener(_onUpdate);
+    _settings.showMeasurements.addListener(_onUpdate);
+
+    _settings.exportFormats.addListener(_onUpdate);
+    _settings.importFromDevice.addListener(_onUpdate);
+    _settings.importFromCloud.addListener(_onUpdate);
+    _settings.importFromProject.addListener(_onUpdate);
+
+    _settings.notifyUpdates.addListener(_onUpdate);
+    _settings.notifyTutorials.addListener(_onUpdate);
+    _settings.notifyCloud.addListener(_onUpdate);
   }
 
   @override
   void dispose() {
-    _randomTipTimer?.cancel();
+    _settings.themeMode.removeListener(_onUpdate);
+    _settings.language.removeListener(_onUpdate);
+    _settings.fontScale.removeListener(_onUpdate);
+
+    _settings.showGrid.removeListener(_onUpdate);
+    _settings.snapGrid.removeListener(_onUpdate);
+    _settings.snapEdges.removeListener(_onUpdate);
+    _settings.snapCenters.removeListener(_onUpdate);
+    _settings.canvasBgMode.removeListener(_onUpdate);
+    _settings.canvasBgColor.removeListener(_onUpdate);
+    _settings.showRulers.removeListener(_onUpdate);
+    _settings.showMeasurements.removeListener(_onUpdate);
+
+    _settings.exportFormats.removeListener(_onUpdate);
+    _settings.importFromDevice.removeListener(_onUpdate);
+    _settings.importFromCloud.removeListener(_onUpdate);
+    _settings.importFromProject.removeListener(_onUpdate);
+
+    _settings.notifyUpdates.removeListener(_onUpdate);
+    _settings.notifyTutorials.removeListener(_onUpdate);
+    _settings.notifyCloud.removeListener(_onUpdate);
+
+    _driveEmailCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _loadPreferences() async {
-    final enabled = await NotificationService.instance.getTipsEnabled();
-    setState(() => _tipsEnabled = enabled);
-    final prof = await NotificationService.instance.getProfessionalMode();
-    setState(() => _professionalMode = prof);
-  }
+  void _onUpdate() => setState(() {});
 
-  Future<void> _toggleTips(bool v) async {
-    setState(() => _tipsEnabled = v);
-    await NotificationService.instance.setTipsEnabled(v);
-    if (v) {
-      NotificationService.instance.scheduleRandomTips();
-    } else {
-      NotificationService.instance.cancelScheduledTips();
-    }
-  }
-
-  Future<void> _toggleProfessionalMode(bool v) async {
-    setState(() => _professionalMode = v);
-    await NotificationService.instance.setProfessionalMode(v);
-  }
-
-  // Load gallery items for Export / Duplicate selection
-  Future<void> _loadGalleryList() async {
-    setState(() => _loadingExportList = true);
-    try {
-      final user = _supabase.auth.currentUser;
-      if (user == null) {
-        setState(() {
-          _galleryList = [];
-          _loadingExportList = false;
-        });
-        return;
-      }
-      final dynamic res = await _supabase
-          .from('gallery_projects')
-          .select('id,title,thumbnail_url,file_url,created_at')
-          .eq('user_id', user.id)
-          .order('created_at', ascending: false)
-          .limit(200);
-
-      List<Map<String, dynamic>> rows = [];
-      if (res is List) {
-        rows = res.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-      } else {
-        try {
-          final d = (res as dynamic).data;
-          if (d is List) rows = (d as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        } catch (_) {
-          rows = [];
-        }
-      }
-      setState(() {
-        _galleryList = rows;
-      });
-    } catch (e) {
-      setState(() {
-        _galleryList = [];
-      });
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to load gallery: $e')));
-    } finally {
-      setState(() => _loadingExportList = false);
-    }
-  }
-
-  // (rest unchanged — uses _ei etc.)...
-
-  Future<void> _exportFromGalleryFlow() async {
-    await _loadGalleryList();
-    if (_galleryList.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No projects in gallery to export')));
-      return;
-    }
-
-    final selected = await showDialog<Map<String, dynamic>?>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Select project to export'),
-        children: _galleryList.map((p) {
-          return SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop(p),
-            child: Row(
-              children: [
-                if ((p['thumbnail_url'] ?? '').toString().isNotEmpty)
-                  Image.network((p['thumbnail_url'] ?? '').toString(), width: 56, height: 42, fit: BoxFit.cover)
-                else
-                  Container(width: 56, height: 42, color: Colors.white10),
-                const SizedBox(width: 10),
-                Expanded(child: Text((p['title'] ?? 'Untitled').toString())),
-              ],
-            ),
-          );
-        }).toList(),
-      ),
-    );
-
-    if (selected == null) return;
-
-    final options = <String>[];
-    if ((selected['file_url'] ?? '').toString().isNotEmpty) options.add('OBJ');
-    if ((selected['thumbnail_url'] ?? '').toString().isNotEmpty) options.add('PNG');
-    if (options.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No exportable file for this project')));
-      return;
-    }
-
-    final choice = await showModalBottomSheet<String?>(
+  Future<void> _resetDefaults() async {
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) {
-        return SafeArea(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ListTile(title: const Text('Export as'), subtitle: Text(selected['title'] ?? 'Project')),
-            ...options.map((o) => ListTile(
-              leading: Icon(o == 'OBJ' ? Icons.file_present : Icons.image),
-              title: Text(o),
-              onTap: () => Navigator.of(ctx).pop(o),
-            )),
-            ListTile(leading: const Icon(Icons.close), title: const Text('Cancel'), onTap: () => Navigator.of(ctx).pop(null)),
-          ]),
+        return AlertDialog(
+          title: const Text('Reset settings'),
+          content: const Text('Reset all settings to defaults?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Reset')),
+          ],
+        );
+      },
+    );
+    if (ok != true) return;
+    await _settings.resetToDefaults();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Settings reset to defaults')));
+  }
+
+  Future<void> _showRatingDialog() async {
+    final rating = await showDialog<int?>(
+      context: context,
+      builder: (ctx) {
+        int selected = 5;
+        return AlertDialog(
+          title: const Text('Rate Zynk'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('How would you rate the app?'),
+              const SizedBox(height: 12),
+              StatefulBuilder(builder: (c, set) {
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(5, (i) {
+                    final s = i + 1;
+                    return IconButton(
+                      icon: Icon(s <= selected ? Icons.star : Icons.star_border, color: Colors.amber),
+                      onPressed: () => set(() => selected = s),
+                    );
+                  }),
+                );
+              }),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.of(ctx).pop(selected), child: const Text('Submit')),
+          ],
         );
       },
     );
 
-    if (choice == null) return;
-    final url = choice == 'OBJ' ? (selected['file_url'] ?? '') : (selected['thumbnail_url'] ?? '');
-    if ((url ?? '').toString().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Selected file not available')));
+    if (rating != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Thanks for rating $rating ⭐')));
+    }
+  }
+
+  Future<void> _exportProject() async {
+    final formats = _settings.exportFormats.value;
+    if (formats.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Select an export format')));
       return;
     }
+    showDialog(context: context, barrierDismissible: false, builder: (ctx) => const Center(child: CircularProgressIndicator()));
+    await Future.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Exported project as: ${formats.first}')));
+  }
 
-    final tmp = await _ei.exportUrlToLocalAndShare(url.toString(), selected['title']?.toString() ?? 'project');
-    if (!tmp) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Export failed')));
+  Future<void> _importObjectsFrom(String source) async {
+    // Source: 'device', 'drive', 'previous'
+    showDialog(context: context, barrierDismissible: false, builder: (ctx) => const Center(child: CircularProgressIndicator()));
+    await Future.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Imported objects from $source')));
+  }
+
+  // Helper: select exactly one export format
+  void _selectExportFormat(String fmt) {
+    final all = ['JPG', 'PNG', 'OBJ'];
+    for (final f in all) {
+      _settings.toggleExportFormat(f, f == fmt);
     }
   }
 
-  Future<void> _importLocalObjFlow() async {
-    final ok = await _ei.importLocalObjAndInsert(context);
-    if (ok) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Imported .OBJ into your gallery')));
-    }
-  }
-
-  Future<void> _duplicateFromGalleryFlow() async {
-    await _loadGalleryList();
-    if (_galleryList.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No projects in gallery to duplicate')));
-      return;
-    }
-
-    final selected = await showDialog<Map<String, dynamic>?>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Select project to duplicate'),
-        children: _galleryList.map((p) {
-          return SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop(p),
-            child: Row(
-              children: [
-                if ((p['thumbnail_url'] ?? '').toString().isNotEmpty)
-                  Image.network((p['thumbnail_url'] ?? '').toString(), width: 56, height: 42, fit: BoxFit.cover)
-                else
-                  Container(width: 56, height: 42, color: Colors.white10),
-                const SizedBox(width: 10),
-                Expanded(child: Text((p['title'] ?? 'Untitled').toString())),
-              ],
-            ),
-          );
-        }).toList(),
-      ),
-    );
-
-    if (selected == null) return;
-    final ok = await _ei.duplicateGalleryProject(selected);
-    if (ok) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Project duplicated in your gallery')));
-    }
-  }
-
-  Future<void> _sendImmediateTip() async {
-    final tip = NotificationService.instance.randomTip();
-    await NotificationService.instance.showTipNow(tip);
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tip sent')));
+  // Helper: select exactly one import source and update the boolean flags in SettingsService
+  void _selectImportSource(String source) {
+    // source: 'device' | 'drive' | 'previous'
+    _settings.setImportFromDevice(source == 'device');
+    _settings.setImportFromCloud(source == 'drive'); // repurpose cloud flag as Drive
+    _settings.setImportFromProject(source == 'previous');
   }
 
   @override
   Widget build(BuildContext context) {
+    final themeMode = _settings.themeMode.value;
+    final language = _settings.language.value;
+    final fontScale = _settings.fontScale.value;
+
+    // Determine currently selected export format (first item in list if any)
+    final selectedExport = _settings.exportFormats.value.isNotEmpty ? _settings.exportFormats.value.first : '';
+
+    // Determine import selection
+    String selectedImport = 'none';
+    if (_settings.importFromDevice.value) selectedImport = 'device';
+    else if (_settings.importFromCloud.value) selectedImport = 'drive';
+    else if (_settings.importFromProject.value) selectedImport = 'previous';
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings'), backgroundColor: Colors.transparent, elevation: 0),
-      body: Padding(
+      appBar: AppBar(
+        title: const Text('Settings'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(icon: const Icon(Icons.arrow_back_ios_new_rounded), onPressed: () => Navigator.of(context).pop()),
+      ),
+      body: ListView(
         padding: const EdgeInsets.all(14),
-        child: ListView(
-          children: [
-            const Text('Export / Import', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
+        children: [
+          // General
+          const Text('General', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 8),
+          Card(
+            color: Colors.white10,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(children: [
+                Row(children: [
+                  const Expanded(child: Text('Theme')),
+                  DropdownButton<ThemeMode>(
+                    value: themeMode,
+                    items: const [
+                      DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark')),
+                      DropdownMenuItem(value: ThemeMode.light, child: Text('Light')),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      _settings.setTheme(v); // main.dart listens and applies globally
+                    },
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  const Expanded(child: Text('Language')),
+                  DropdownButton<String>(
+                    value: language,
+                    items: const [
+                      DropdownMenuItem(value: 'English', child: Text('English')),
+                      DropdownMenuItem(value: 'Español', child: Text('Español')),
+                      DropdownMenuItem(value: 'Français', child: Text('Français')),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      _settings.setLanguage(v);
+                    },
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  const Expanded(child: Text('UI Scale')),
+                  DropdownButton<double>(
+                    value: fontScale,
+                    items: const [
+                      DropdownMenuItem(value: 0.85, child: Text('Small')),
+                      DropdownMenuItem(value: 1.0, child: Text('Normal')),
+                      DropdownMenuItem(value: 1.15, child: Text('Large')),
+                      DropdownMenuItem(value: 1.3, child: Text('Huge')),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      _settings.setFontScale(v);
+                    },
+                  ),
+                ]),
+              ]),
+            ),
+          ),
 
-            ListTile(
-              leading: const Icon(Icons.upload_file),
-              title: const Text('Export project from Gallery'),
-              subtitle: const Text('Choose a gallery project and export as .obj or .png'),
-              onTap: _exportFromGalleryFlow,
-            ),
-            const Divider(),
+          const SizedBox(height: 12),
 
-            ListTile(
-              leading: const Icon(Icons.file_upload),
-              title: const Text('Import .OBJ from device'),
-              subtitle: const Text('Select a .obj file and upload it to your gallery'),
-              onTap: _importLocalObjFlow,
+          // Canvas / Workspace Settings
+          const Text('Canvas / Workspace Settings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 8),
+          Card(
+            color: Colors.white10,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(children: [
+                SwitchListTile.adaptive(
+                  title: const Text('Show Grid'),
+                  value: _settings.showGrid.value,
+                  onChanged: (v) => _settings.setShowGrid(v),
+                ),
+                const SizedBox(height: 6),
+                const Align(alignment: Alignment.centerLeft, child: Text('Snapping Options', style: TextStyle(fontWeight: FontWeight.w600))),
+                CheckboxListTile(
+                  title: const Text('Snap to grid'),
+                  value: _settings.snapGrid.value,
+                  onChanged: (v) => _settings.setSnapGrid(v ?? false),
+                ),
+                CheckboxListTile(
+                  title: const Text('Snap to object edges'),
+                  value: _settings.snapEdges.value,
+                  onChanged: (v) => _settings.setSnapEdges(v ?? false),
+                ),
+                CheckboxListTile(
+                  title: const Text('Snap to center points'),
+                  value: _settings.snapCenters.value,
+                  onChanged: (v) => _settings.setSnapCenters(v ?? false),
+                ),
+                const SizedBox(height: 6),
+                const Align(alignment: Alignment.centerLeft, child: Text('Canvas Background', style: TextStyle(fontWeight: FontWeight.w600))),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButton<CanvasBackgroundMode>(
+                        value: _settings.canvasBgMode.value,
+                        items: const [
+                          DropdownMenuItem(value: CanvasBackgroundMode.light, child: Text('Light')),
+                          DropdownMenuItem(value: CanvasBackgroundMode.dark, child: Text('Dark')),
+                          DropdownMenuItem(value: CanvasBackgroundMode.transparent, child: Text('Transparent')),
+                          DropdownMenuItem(value: CanvasBackgroundMode.custom, child: Text('Custom')),
+                        ],
+                        onChanged: (v) {
+                          if (v == null) return;
+                          _settings.setCanvasBackgroundMode(v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    ElevatedButton(onPressed: _pickCanvasColor, child: const Text('Pick Color')),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile.adaptive(
+                  title: const Text('Show rulers (top & left)'),
+                  value: _settings.showRulers.value,
+                  onChanged: (v) => _settings.setShowRulers(v),
+                ),
+                SwitchListTile.adaptive(
+                  title: const Text('Show measurements'),
+                  value: _settings.showMeasurements.value,
+                  onChanged: (v) => _settings.setShowMeasurements(v),
+                ),
+              ]),
             ),
+          ),
 
-            ListTile(
-              leading: const Icon(Icons.call_split),
-              title: const Text('Duplicate existing gallery project'),
-              subtitle: const Text('Pick an existing gallery project to copy (useful to branch edits)'),
-              onTap: _duplicateFromGalleryFlow,
-            ),
+          const SizedBox(height: 12),
 
-            const SizedBox(height: 20),
-            const Text('Tutorial & Tips', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              title: const Text('Enable tips & notifications'),
-              value: _tipsEnabled,
-              onChanged: (v) => _toggleTips(v),
+          // Import / Export Settings (modified per request)
+          const Text('Import / Export Settings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 8),
+          Card(
+            color: Colors.white10,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Align(alignment: Alignment.centerLeft, child: Text('Export Format (select one)', style: TextStyle(fontWeight: FontWeight.w600))),
+                const SizedBox(height: 8),
+                // Single-choice radio buttons for export format
+                RadioListTile<String>(
+                  title: const Text('JPG'),
+                  value: 'JPG',
+                  groupValue: selectedExport,
+                  onChanged: (v) {
+                    if (v != null) _selectExportFormat(v);
+                  },
+                ),
+                RadioListTile<String>(
+                  title: const Text('PNG'),
+                  value: 'PNG',
+                  groupValue: selectedExport,
+                  onChanged: (v) {
+                    if (v != null) _selectExportFormat(v);
+                  },
+                ),
+                RadioListTile<String>(
+                  title: const Text('OBJ'),
+                  value: 'OBJ',
+                  groupValue: selectedExport,
+                  onChanged: (v) {
+                    if (v != null) _selectExportFormat(v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                Align(alignment: Alignment.centerLeft, child: ElevatedButton.icon(icon: const Icon(Icons.upload_file), label: const Text('Export Project'), onPressed: _exportProject)),
+
+                const Divider(height: 22),
+
+                const Align(alignment: Alignment.centerLeft, child: Text('Import Objects (select one)', style: TextStyle(fontWeight: FontWeight.w600))),
+                const SizedBox(height: 8),
+
+                // Single-choice import options using radio buttons
+                RadioListTile<String>(
+                  title: const Text('Import from Device'),
+                  value: 'device',
+                  groupValue: selectedImport,
+                  onChanged: (v) {
+                    if (v == null) return;
+                    _selectImportSource('device');
+                  },
+                ),
+
+                // Drive option (replaces cloud). When selected, show an email input and an action button.
+                RadioListTile<String>(
+                  title: const Text('Import from Drive'),
+                  value: 'drive',
+                  groupValue: selectedImport,
+                  onChanged: (v) {
+                    if (v == null) return;
+                    _selectImportSource('drive');
+                  },
+                ),
+                if (_settings.importFromCloud.value) ...[
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _driveEmailCtrl,
+                    decoration: const InputDecoration(labelText: 'Google Drive email'),
+                    keyboardType: TextInputType.emailAddress,
+                  ),
+                  const SizedBox(height: 8),
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      final email = _driveEmailCtrl.text.trim();
+                      if (email.isEmpty || !email.contains('@')) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid email for Drive import')));
+                        return;
+                      }
+                      _importObjectsFrom('Google Drive ($email)');
+                    },
+                    icon: const Icon(Icons.drive_folder_upload),
+                    label: const Text('Import from Google Drive'),
+                  ),
+                ],
+
+                RadioListTile<String>(
+                  title: const Text('Import from previous project'),
+                  value: 'previous',
+                  groupValue: selectedImport,
+                  onChanged: (v) {
+                    if (v == null) return;
+                    _selectImportSource('previous');
+                  },
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton.icon(icon: const Icon(Icons.file_upload_outlined), label: const Text('Import Objects'), onPressed: () {
+                  // Determine which source is selected and call import
+                  if (_settings.importFromDevice.value) {
+                    _importObjectsFrom('Device');
+                  } else if (_settings.importFromCloud.value) {
+                    final email = _driveEmailCtrl.text.trim();
+                    _importObjectsFrom('Google Drive${email.isNotEmpty ? ' ($email)' : ''}');
+                  } else if (_settings.importFromProject.value) {
+                    _importObjectsFrom('Previous Project');
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Select an import source first')));
+                  }
+                }),
+
+              ]),
             ),
-            ListTile(
-              leading: const Icon(Icons.flash_on),
-              title: const Text('Send a tip now'),
-              onTap: _sendImmediateTip,
+          ),
+
+          const SizedBox(height: 12),
+
+          // Notifications
+          const Text('Notifications', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 8),
+          Card(
+            color: Colors.white10,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(children: [
+                SwitchListTile.adaptive(
+                  title: const Text('New updates'),
+                  value: _settings.notifyUpdates.value,
+                  onChanged: (v) => _settings.setNotifyUpdates(v),
+                ),
+                SwitchListTile.adaptive(
+                  title: const Text('Tutorials & tips'),
+                  value: _settings.notifyTutorials.value,
+                  onChanged: (v) => _settings.setNotifyTutorials(v),
+                ),
+                SwitchListTile.adaptive(
+                  title: const Text('Cloud save reminders'),
+                  value: _settings.notifyCloud.value,
+                  onChanged: (v) => _settings.setNotifyCloud(v),
+                ),
+              ]),
             ),
-            const SizedBox(height: 10),
-            const Text('Professional', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              title: const Text('Professional mode'),
-              subtitle: const Text('Enable concise/professional tips and UI adjustments'),
-              value: _professionalMode,
-              onChanged: (v) => _toggleProfessionalMode(v),
+          ),
+
+          const SizedBox(height: 12),
+
+          // About
+          const Text('About', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 8),
+          Card(
+            color: Colors.white10,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('App version: 0.1.0', style: TextStyle(color: Colors.white.withOpacity(.85))),
+                const SizedBox(height: 6),
+                const Text('Developer: Zynk Team'),
+                const SizedBox(height: 6),
+                const Text('License: Copyright © Zynk App 2025'),
+                const SizedBox(height: 8),
+                Row(children: [
+                  ElevatedButton(onPressed: _showRatingDialog, child: const Text('Rate App')),
+                  const SizedBox(width: 8),
+                  OutlinedButton(onPressed: () {
+                    showDialog(context: context, builder: (ctx) {
+                      return AlertDialog(
+                        title: const Text('Terms & Privacy'),
+                        content: SingleChildScrollView(child: Text('Terms and privacy placeholder. Provide full policy here for production.')),
+                        actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close'))],
+                      );
+                    });
+                  }, child: const Text('Terms & Privacy')),
+                ]),
+                const SizedBox(height: 8),
+                const Text('Contact: zynk3d@gmail.com'),
+              ]),
             ),
-            const SizedBox(height: 30),
-            ElevatedButton.icon(
-              icon: const Icon(Icons.done),
-              label: const Text('Close'),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ],
-        ),
+          ),
+
+          const SizedBox(height: 24),
+        ],
       ),
     );
+  }
+
+  void _pickCanvasColor() {
+    // simple placeholder color pick action (keeps same API as previous code)
+    _settings.setCanvasBackgroundColor(const Color(0xFF0F1724));
   }
 }

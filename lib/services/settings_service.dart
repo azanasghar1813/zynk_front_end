@@ -1,40 +1,13 @@
-// SettingsService - extended to include notifications + reset defaults functionality.
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum CanvasBackgroundMode { light, dark, transparent, custom }
 
 class SettingsService {
-  SettingsService._();
-  static final SettingsService instance = SettingsService._();
+  SettingsService._internal();
+  static final SettingsService instance = SettingsService._internal();
 
-  // Keys
-  static const _kTheme = 'settings_theme'; // 'dark' | 'light'
-  static const _kLanguage = 'settings_language';
-  static const _kFontScale = 'settings_font_scale';
-
-  // Canvas / Workspace
-  static const _kShowGrid = 'settings_show_grid';
-  static const _kSnapGrid = 'settings_snap_grid';
-  static const _kSnapEdges = 'settings_snap_edges';
-  static const _kSnapCenters = 'settings_snap_centers';
-  static const _kCanvasBgMode = 'settings_canvas_bg_mode';
-  static const _kCanvasBgColor = 'settings_canvas_bg_color';
-  static const _kShowRulers = 'settings_show_rulers';
-  static const _kShowMeasurements = 'settings_show_measurements';
-
-  // Import / Export
-  static const _kExportFormats = 'settings_export_formats';
-  static const _kImportDevice = 'settings_import_device';
-  static const _kImportCloud = 'settings_import_cloud';
-  static const _kImportProject = 'settings_import_project';
-
-  // Notifications
-  static const _kNotifyUpdates = 'settings_notify_updates';
-  static const _kNotifyTutorials = 'settings_notify_tutorials';
-  static const _kNotifyCloud = 'settings_notify_cloud';
-
-  // Notifiers
+  // Notifiers (UI reads .value and can addListener)
   final ValueNotifier<ThemeMode> themeMode = ValueNotifier(ThemeMode.dark);
   final ValueNotifier<String> language = ValueNotifier('English');
   final ValueNotifier<double> fontScale = ValueNotifier(1.0);
@@ -43,190 +16,205 @@ class SettingsService {
   final ValueNotifier<bool> snapGrid = ValueNotifier(true);
   final ValueNotifier<bool> snapEdges = ValueNotifier(false);
   final ValueNotifier<bool> snapCenters = ValueNotifier(false);
-  final ValueNotifier<CanvasBackgroundMode> canvasBgMode =
-  ValueNotifier(CanvasBackgroundMode.dark);
+
+  final ValueNotifier<CanvasBackgroundMode> canvasBgMode = ValueNotifier(CanvasBackgroundMode.dark);
   final ValueNotifier<Color> canvasBgColor = ValueNotifier(const Color(0xFF0F1724));
+
   final ValueNotifier<bool> showRulers = ValueNotifier(false);
   final ValueNotifier<bool> showMeasurements = ValueNotifier(false);
 
-  final ValueNotifier<List<String>> exportFormats =
-  ValueNotifier<List<String>>(['PNG', 'JPG', 'GLB']);
+  final ValueNotifier<List<String>> exportFormats = ValueNotifier(<String>[]);
   final ValueNotifier<bool> importFromDevice = ValueNotifier(true);
-  final ValueNotifier<bool> importFromCloud = ValueNotifier(false);
-  final ValueNotifier<bool> importFromProject = ValueNotifier(true);
+  final ValueNotifier<bool> importFromCloud = ValueNotifier(false); // Drive
+  final ValueNotifier<bool> importFromProject = ValueNotifier(false);
 
-  // Notifications
   final ValueNotifier<bool> notifyUpdates = ValueNotifier(true);
   final ValueNotifier<bool> notifyTutorials = ValueNotifier(true);
   final ValueNotifier<bool> notifyCloud = ValueNotifier(true);
 
-  late SharedPreferences _prefs;
+  // Keys
+  static const _kTheme = 'settings_theme';
+  static const _kLanguage = 'settings_language';
+  static const _kFontScale = 'settings_font_scale';
+  static const _kShowGrid = 'settings_show_grid';
+  static const _kSnapGrid = 'settings_snap_grid';
+  static const _kSnapEdges = 'settings_snap_edges';
+  static const _kSnapCenters = 'settings_snap_centers';
+  static const _kCanvasBgMode = 'settings_canvas_bg_mode';
+  static const _kCanvasBgColor = 'settings_canvas_bg_color';
+  static const _kShowRulers = 'settings_show_rulers';
+  static const _kShowMeasurements = 'settings_show_measurements';
+  static const _kExportFormats = 'settings_export_formats';
+  static const _kImportDevice = 'settings_import_device';
+  static const _kImportCloud = 'settings_import_cloud';
+  static const _kImportProject = 'settings_import_project';
+  static const _kNotifyUpdates = 'settings_notify_updates';
+  static const _kNotifyTutorials = 'settings_notify_tutorials';
+  static const _kNotifyCloud = 'settings_notify_cloud';
 
+  // Initialization to load persisted values
   Future<void> init() async {
-    _prefs = await SharedPreferences.getInstance();
+    final prefs = await SharedPreferences.getInstance();
 
-    // General
-    final t = _prefs.getString(_kTheme) ?? 'dark';
-    themeMode.value = t == 'light' ? ThemeMode.light : ThemeMode.dark;
-    language.value = _prefs.getString(_kLanguage) ?? 'English';
-    fontScale.value = _prefs.getDouble(_kFontScale) ?? 1.0;
+    // theme
+    final t = prefs.getString(_kTheme);
+    if (t != null) themeMode.value = t == 'light' ? ThemeMode.light : ThemeMode.dark;
 
-    // Canvas
-    showGrid.value = _prefs.getBool(_kShowGrid) ?? true;
-    snapGrid.value = _prefs.getBool(_kSnapGrid) ?? true;
-    snapEdges.value = _prefs.getBool(_kSnapEdges) ?? false;
-    snapCenters.value = _prefs.getBool(_kSnapCenters) ?? false;
-    canvasBgMode.value =
-    CanvasBackgroundMode.values[_prefs.getInt(_kCanvasBgMode) ?? 1];
-    final colInt = _prefs.getInt(_kCanvasBgColor) ?? const Color(0xFF0F1724).value;
-    canvasBgColor.value = Color(colInt);
-    showRulers.value = _prefs.getBool(_kShowRulers) ?? false;
-    showMeasurements.value = _prefs.getBool(_kShowMeasurements) ?? false;
+    language.value = prefs.getString(_kLanguage) ?? language.value;
+    fontScale.value = prefs.getDouble(_kFontScale) ?? fontScale.value;
 
-    // Import/Export
-    final formatsCsv = _prefs.getString(_kExportFormats) ?? 'PNG,JPG,GLB';
-    exportFormats.value =
-        formatsCsv.split(',').where((s) => s.isNotEmpty).toList();
-    importFromDevice.value = _prefs.getBool(_kImportDevice) ?? true;
-    importFromCloud.value = _prefs.getBool(_kImportCloud) ?? false;
-    importFromProject.value = _prefs.getBool(_kImportProject) ?? true;
+    showGrid.value = prefs.getBool(_kShowGrid) ?? showGrid.value;
+    snapGrid.value = prefs.getBool(_kSnapGrid) ?? snapGrid.value;
+    snapEdges.value = prefs.getBool(_kSnapEdges) ?? snapEdges.value;
+    snapCenters.value = prefs.getBool(_kSnapCenters) ?? snapCenters.value;
 
-    // Notifications
-    notifyUpdates.value = _prefs.getBool(_kNotifyUpdates) ?? true;
-    notifyTutorials.value = _prefs.getBool(_kNotifyTutorials) ?? true;
-    notifyCloud.value = _prefs.getBool(_kNotifyCloud) ?? true;
+    final bgMode = prefs.getString(_kCanvasBgMode);
+    if (bgMode != null) {
+      canvasBgMode.value = CanvasBackgroundMode.values.firstWhere((e) => e.toString() == bgMode, orElse: () => canvasBgMode.value);
+    }
+    final colorInt = prefs.getInt(_kCanvasBgColor);
+    if (colorInt != null) canvasBgColor.value = Color(colorInt);
+
+    showRulers.value = prefs.getBool(_kShowRulers) ?? showRulers.value;
+    showMeasurements.value = prefs.getBool(_kShowMeasurements) ?? showMeasurements.value;
+
+    final exportJson = prefs.getStringList(_kExportFormats);
+    if (exportJson != null) exportFormats.value = List<String>.from(exportJson);
+
+    importFromDevice.value = prefs.getBool(_kImportDevice) ?? importFromDevice.value;
+    importFromCloud.value = prefs.getBool(_kImportCloud) ?? importFromCloud.value;
+    importFromProject.value = prefs.getBool(_kImportProject) ?? importFromProject.value;
+
+    notifyUpdates.value = prefs.getBool(_kNotifyUpdates) ?? notifyUpdates.value;
+    notifyTutorials.value = prefs.getBool(_kNotifyTutorials) ?? notifyTutorials.value;
+    notifyCloud.value = prefs.getBool(_kNotifyCloud) ?? notifyCloud.value;
   }
 
-  // General setters
-  Future<void> setTheme(ThemeMode mode) async {
-    themeMode.value = mode;
-    await _prefs.setString(_kTheme, mode == ThemeMode.light ? 'light' : 'dark');
+  // Save helpers
+  Future<void> _saveBool(String key, bool v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(key, v);
   }
 
-  Future<void> setLanguage(String lang) async {
-    language.value = lang;
-    await _prefs.setString(_kLanguage, lang);
+  Future<void> _saveString(String key, String v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(key, v);
   }
 
-  Future<void> setFontScale(double scale) async {
-    fontScale.value = scale;
-    await _prefs.setDouble(_kFontScale, scale);
+  Future<void> _saveDouble(String key, double v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setDouble(key, v);
   }
 
-  // Canvas setters
-  Future<void> setShowGrid(bool v) async {
+  Future<void> _saveInt(String key, int v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(key, v);
+  }
+
+  Future<void> _saveStringList(String key, List<String> v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(key, v);
+  }
+
+  // API used by SettingsScreen
+  void setTheme(ThemeMode m) {
+    themeMode.value = m;
+    _saveString(_kTheme, m == ThemeMode.light ? 'light' : 'dark');
+  }
+
+  void setLanguage(String l) {
+    language.value = l;
+    _saveString(_kLanguage, l);
+  }
+
+  void setFontScale(double s) {
+    fontScale.value = s;
+    _saveDouble(_kFontScale, s);
+  }
+
+  void setShowGrid(bool v) {
     showGrid.value = v;
-    await _prefs.setBool(_kShowGrid, v);
+    _saveBool(_kShowGrid, v);
   }
 
-  Future<void> setSnapGrid(bool v) async {
+  void setSnapGrid(bool v) {
     snapGrid.value = v;
-    await _prefs.setBool(_kSnapGrid, v);
+    _saveBool(_kSnapGrid, v);
   }
 
-  Future<void> setSnapEdges(bool v) async {
+  void setSnapEdges(bool v) {
     snapEdges.value = v;
-    await _prefs.setBool(_kSnapEdges, v);
+    _saveBool(_kSnapEdges, v);
   }
 
-  Future<void> setSnapCenters(bool v) async {
+  void setSnapCenters(bool v) {
     snapCenters.value = v;
-    await _prefs.setBool(_kSnapCenters, v);
+    _saveBool(_kSnapCenters, v);
   }
 
-  Future<void> setCanvasBackgroundMode(CanvasBackgroundMode mode) async {
-    canvasBgMode.value = mode;
-    await _prefs.setInt(_kCanvasBgMode, mode.index);
+  void setCanvasBackgroundMode(CanvasBackgroundMode m) {
+    canvasBgMode.value = m;
+    _saveString(_kCanvasBgMode, m.toString());
   }
 
-  Future<void> setCanvasBackgroundColor(Color color) async {
-    canvasBgColor.value = color;
-    await _prefs.setInt(_kCanvasBgColor, color.value);
+  Future<void> setCanvasBackgroundColor(Color c) async {
+    canvasBgColor.value = c;
+    await _saveInt(_kCanvasBgColor, c.value);
   }
 
-  Future<void> setShowRulers(bool v) async {
+  void setShowRulers(bool v) {
     showRulers.value = v;
-    await _prefs.setBool(_kShowRulers, v);
+    _saveBool(_kShowRulers, v);
   }
 
-  Future<void> setShowMeasurements(bool v) async {
+  void setShowMeasurements(bool v) {
     showMeasurements.value = v;
-    await _prefs.setBool(_kShowMeasurements, v);
+    _saveBool(_kShowMeasurements, v);
   }
 
-  // Import/Export setters
-  Future<void> setExportFormats(List<String> formats) async {
-    exportFormats.value = List.from(formats);
-    await _prefs.setString(_kExportFormats, formats.join(','));
-  }
-
-  Future<void> setImportFromDevice(bool v) async {
-    importFromDevice.value = v;
-    await _prefs.setBool(_kImportDevice, v);
-  }
-
-  Future<void> setImportFromCloud(bool v) async {
-    importFromCloud.value = v;
-    await _prefs.setBool(_kImportCloud, v);
-  }
-
-  Future<void> setImportFromProject(bool v) async {
-    importFromProject.value = v;
-    await _prefs.setBool(_kImportProject, v);
-  }
-
-  // Notifications
-  Future<void> setNotifyUpdates(bool v) async {
-    notifyUpdates.value = v;
-    await _prefs.setBool(_kNotifyUpdates, v);
-  }
-
-  Future<void> setNotifyTutorials(bool v) async {
-    notifyTutorials.value = v;
-    await _prefs.setBool(_kNotifyTutorials, v);
-  }
-
-  Future<void> setNotifyCloud(bool v) async {
-    notifyCloud.value = v;
-    await _prefs.setBool(_kNotifyCloud, v);
-  }
-
-  Future<void> toggleExportFormat(String fmt, bool enabled) async {
+  void toggleExportFormat(String fmt, bool enabled) {
     final list = List<String>.from(exportFormats.value);
     if (enabled) {
       if (!list.contains(fmt)) list.add(fmt);
     } else {
       list.remove(fmt);
     }
-    await setExportFormats(list);
+    exportFormats.value = list;
+    _saveStringList(_kExportFormats, list);
   }
 
-  // Reset all settings to defaults
+  void setImportFromDevice(bool v) {
+    importFromDevice.value = v;
+    _saveBool(_kImportDevice, v);
+  }
+
+  void setImportFromCloud(bool v) {
+    importFromCloud.value = v;
+    _saveBool(_kImportCloud, v);
+  }
+
+  void setImportFromProject(bool v) {
+    importFromProject.value = v;
+    _saveBool(_kImportProject, v);
+  }
+
+  void setNotifyUpdates(bool v) {
+    notifyUpdates.value = v;
+    _saveBool(_kNotifyUpdates, v);
+  }
+
+  void setNotifyTutorials(bool v) {
+    notifyTutorials.value = v;
+    _saveBool(_kNotifyTutorials, v);
+  }
+
+  void setNotifyCloud(bool v) {
+    notifyCloud.value = v;
+    _saveBool(_kNotifyCloud, v);
+  }
+
   Future<void> resetToDefaults() async {
-    // Remove keys from prefs and reset ValueNotifiers
-    await _prefs.remove(_kTheme);
-    await _prefs.remove(_kLanguage);
-    await _prefs.remove(_kFontScale);
-
-    await _prefs.remove(_kShowGrid);
-    await _prefs.remove(_kSnapGrid);
-    await _prefs.remove(_kSnapEdges);
-    await _prefs.remove(_kSnapCenters);
-    await _prefs.remove(_kCanvasBgMode);
-    await _prefs.remove(_kCanvasBgColor);
-    await _prefs.remove(_kShowRulers);
-    await _prefs.remove(_kShowMeasurements);
-
-    await _prefs.remove(_kExportFormats);
-    await _prefs.remove(_kImportDevice);
-    await _prefs.remove(_kImportCloud);
-    await _prefs.remove(_kImportProject);
-
-    await _prefs.remove(_kNotifyUpdates);
-    await _prefs.remove(_kNotifyTutorials);
-    await _prefs.remove(_kNotifyCloud);
-
-    // re-init values
+    // Reset in-memory
     themeMode.value = ThemeMode.dark;
     language.value = 'English';
     fontScale.value = 1.0;
@@ -235,18 +223,41 @@ class SettingsService {
     snapGrid.value = true;
     snapEdges.value = false;
     snapCenters.value = false;
+
     canvasBgMode.value = CanvasBackgroundMode.dark;
     canvasBgColor.value = const Color(0xFF0F1724);
+
     showRulers.value = false;
     showMeasurements.value = false;
 
-    exportFormats.value = ['PNG', 'JPG', 'GLB'];
+    exportFormats.value = <String>['OBJ'];
     importFromDevice.value = true;
     importFromCloud.value = false;
-    importFromProject.value = true;
+    importFromProject.value = false;
 
     notifyUpdates.value = true;
     notifyTutorials.value = true;
     notifyCloud.value = true;
+
+    // Persist defaults
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kTheme);
+    await prefs.remove(_kLanguage);
+    await prefs.remove(_kFontScale);
+    await prefs.remove(_kShowGrid);
+    await prefs.remove(_kSnapGrid);
+    await prefs.remove(_kSnapEdges);
+    await prefs.remove(_kSnapCenters);
+    await prefs.remove(_kCanvasBgMode);
+    await prefs.remove(_kCanvasBgColor);
+    await prefs.remove(_kShowRulers);
+    await prefs.remove(_kShowMeasurements);
+    await prefs.remove(_kExportFormats);
+    await prefs.remove(_kImportDevice);
+    await prefs.remove(_kImportCloud);
+    await prefs.remove(_kImportProject);
+    await prefs.remove(_kNotifyUpdates);
+    await prefs.remove(_kNotifyTutorials);
+    await prefs.remove(_kNotifyCloud);
   }
 }
